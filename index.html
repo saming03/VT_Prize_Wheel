@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VT Spinning Wheel</title>
+    <style>
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            background: linear-gradient(135deg, #630031 0%, #cf4520 100%);
+            font-family: Arial, sans-serif;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .confetti {
+            position: fixed;
+            width: 10px;
+            height: 10px;
+            pointer-events: none;
+            z-index: 1000;
+        }
+
+        .container {
+            text-align: center;
+            background: rgba(255, 255, 255, 0.95);
+            padding: 30px;
+            border-radius: 20px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
+            position: relative;
+            z-index: 1;
+        }
+
+        h1 {
+            color: #630031;
+            margin: 0 0 20px 0;
+            font-size: 32px;
+        }
+
+        #wheelCanvas {
+            border: 3px solid #630031;
+            border-radius: 50%;
+            margin-bottom: 20px;
+            margin-left: 20px;
+            margin-right: -120px;
+            background: #630031;
+        }
+
+        #spinButton {
+            padding: 15px 40px;
+            font-size: 20px;
+            font-weight: bold;
+            background-color: #cf4520;
+            color: #fff;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: all 0.3s;
+            box-shadow: 0 4px 15px rgba(207, 69, 32, 0.4);
+        }
+
+        #spinButton:hover:not(:disabled) {
+            background-color: #e55530;
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(207, 69, 32, 0.6);
+        }
+
+        #spinButton:disabled {
+            background-color: #999;
+            cursor: not-allowed;
+            box-shadow: none;
+        }
+
+        #resultText {
+            margin-top: 20px;
+            font-size: 24px;
+            font-weight: bold;
+            color: #630031;
+            min-height: 30px;
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1> VT Prize Wheel </h1>
+    <canvas id="wheelCanvas"></canvas>
+    <button id="spinButton">SPIN!</button>
+    <div id="resultText"></div>
+</div>
+
+<script>
+    const canvas = document.getElementById("wheelCanvas");
+    const ctx = canvas.getContext("2d");
+
+    canvas.width = 600;
+    canvas.height = 600;
+
+    const centerX = canvas.width /2 ;
+    const centerY = canvas.height / 2;
+    const radius = 240;
+
+    const spinButton = document.getElementById("spinButton");
+    const resultText = document.getElementById("resultText");
+
+    // Wheel segments - alternating pattern with equal odds (except Grand Prize)
+    const wheelSegments = [
+        { label: "Buttons", color: "#6A2C3E" },
+        { label: "Wristbands", color: "#CF4520" },
+        { label: "Shakers", color: "#FFFFFF" },
+        { label: "Stickers", color: "#6A2C3E" },
+        { label: "Buttons", color: "#CF4520" },
+        { label: "Wristbands", color: "#FFFFFF" },
+        { label: "Shakers", color: "#6A2C3E" },
+        { label: "Stickers", color: "#CF4520" },
+        { label: "Jersey", color: "#FFFFFF" },
+        { label: "Grand Prize", color: "#FFD700" }
+    ];
+
+    // Segment sizes in degrees (equal for all except Grand Prize = 1/50)
+    const segmentSizes = [
+        39.2, 39.2, 39.2, 39.2, 39.2, 39.2, 39.2, 39.2, 39.2, 7.2
+    ];
+
+    // Sequences
+    const sequence1 = [
+        "Buttons","Wristbands","Shakers","Stickers","Buttons",
+        "Stickers","Buttons","Wristbands","Wristbands","Stickers",
+        "Shakers","Wristbands","Wristbands","Buttons","Jersey",
+        "Stickers","Shakers","Shakers","Buttons","Shakers",
+        "Wristbands","Buttons","Stickers","Stickers","Shakers"
+    ];
+
+    const sequence2 = [
+        "Buttons","Wristbands","Shakers","Stickers","Wristbands",
+        "Stickers","Buttons","Wristbands","Stickers","Stickers",
+        "Shakers","Wristbands","Wristbands","Buttons","Grand Prize",
+        "Stickers","Shakers","Shakers","Buttons","Stickers",
+        "Wristbands","Buttons","Stickers","Wristbands","Shakers"
+    ];
+
+    const sequence3 = [
+        "Stickers","Buttons","Shakers","Wristbands","Buttons",
+        "Stickers","Shakers","Wristbands","Buttons","Wristbands",
+        "Shakers","Stickers","Stickers","Buttons","Wristbands",
+        "Shakers","Wristbands","Buttons","Stickers","Wristbands",
+        "Shakers","Buttons","Stickers","Shakers","Wristbands"
+    ];
+
+    // Full spin queue
+    let spinSequences = [];
+    spinSequences.push(sequence3);
+    spinSequences.push(sequence2);
+    spinSequences.push(sequence1);
+    for(let i = 0; i < 6; i++) spinSequences.push(sequence3);
+    spinSequences.push(sequence1);
+    for(let i = 0; i < 12; i++) spinSequences.push(sequence3);
+
+
+    let currentSequenceIndex = 0;
+    let currentSpinInSequence = 0;
+
+    // Wheel state
+    let angle = 0;
+    let spinning = false;
+    let targetAngle = 0;
+    let spinStartAngle = 0;
+    let spinProgress = 0;
+    let spinDuration = 0;
+
+    function easeOutCubic(t) {
+        return 1 - Math.pow(1 - t, 3);
+    }
+
+    // Confetti function
+    function createConfetti(){
+        const colors = ['#630031', '#CF4520'];
+        for(let i = 0; i < 50; i++){
+            setTimeout(() => {
+                const confetti = document.createElement('div');
+                confetti.className = 'confetti';
+                confetti.style.left = Math.random() * window.innerWidth + 'px';
+                confetti.style.top = '-10px';
+                confetti.style.backgroundColor = colors[Math.floor(Math.random() * colors.length)];
+                confetti.style.transform = `rotate(${Math.random() * 360}deg)`;
+                document.body.appendChild(confetti);
+
+                const fallDuration = 2000 + Math.random() * 1000;
+                const drift = (Math.random() - 0.5) * 200;
+
+                confetti.animate([
+                    { transform: `translateY(0px) translateX(0px) rotate(0deg)`, opacity: 1 },
+                    { transform: `translateY(${window.innerHeight}px) translateX(${drift}px) rotate(${Math.random() * 720}deg)`, opacity: 0 }
+                ], {
+                    duration: fallDuration,
+                    easing: 'cubic-bezier(0.25, 0.46, 0.45, 0.94)'
+                });
+
+                setTimeout(() => confetti.remove(), fallDuration);
+            }, i * 20);
+        }
+    }
+
+    // Draw the wheel
+    function drawWheel() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        let startAngle = angle;
+
+        for(let i = 0; i < wheelSegments.length; i++){
+            let seg = wheelSegments[i];
+            let size = segmentSizes[i];
+            ctx.beginPath();
+            ctx.moveTo(centerX, centerY);
+            ctx.arc(centerX, centerY, radius, startAngle * Math.PI / 180, (startAngle + size) * Math.PI / 180);
+            ctx.closePath();
+            ctx.fillStyle = seg.color;
+            ctx.fill();
+            ctx.strokeStyle = "#000";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // Label
+            const textAngle = (startAngle + size / 2) * Math.PI / 180;
+            const textX = centerX + Math.cos(textAngle) * radius * 0.6;
+            const textY = centerY + Math.sin(textAngle) * radius * 0.6;
+            ctx.fillStyle = "#000";
+            ctx.font = "bold 14px Arial";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(seg.label, textX, textY);
+
+            startAngle += size;
+        }
+
+        // Draw pointer (triangle at top)
+        ctx.beginPath();
+        ctx.moveTo(centerX, centerY - radius - 10);
+        ctx.lineTo(centerX - 15, centerY - radius - 40);
+        ctx.lineTo(centerX + 15, centerY - radius - 40);
+        ctx.closePath();
+        ctx.fillStyle = "#630031";
+        ctx.fill();
+        ctx.strokeStyle = "#000";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    }
+
+    // Get next spin result
+    function getNextSpinResult(){
+        if(currentSequenceIndex >= spinSequences.length) return null;
+        let seq = spinSequences[currentSequenceIndex];
+        let result = seq[currentSpinInSequence];
+
+        currentSpinInSequence++;
+        if(currentSpinInSequence >= seq.length){
+            currentSequenceIndex++;
+            currentSpinInSequence = 0;
+        }
+        return result;
+    }
+
+    // Find segment indices for a label
+    function findSegmentIndex(label){
+        let indices = [];
+        for(let i = 0; i < wheelSegments.length; i++){
+            if(wheelSegments[i].label === label) indices.push(i);
+        }
+        return indices;
+    }
+
+    // Spin the wheel
+    function spinWheel(){
+        if(spinning) return;
+
+        let targetLabel = getNextSpinResult();
+        if(!targetLabel) {
+            resultText.textContent = "No more spins available!";
+            spinButton.disabled = true;
+            return;
+        }
+
+        resultText.textContent = "";
+        spinButton.disabled = true;
+
+        let possibleIndices = findSegmentIndex(targetLabel);
+        let chosenIndex = possibleIndices[Math.floor(Math.random() * possibleIndices.length)];
+
+        let cumulative = 0;
+        for(let i = 0; i < chosenIndex; i++) cumulative += segmentSizes[i];
+        let segmentMiddle = cumulative + segmentSizes[chosenIndex] / 2;
+        let fullRotations = Math.floor(Math.random() * 3 + 4) * 360;
+
+        spinStartAngle = angle;
+        targetAngle = fullRotations + (270 - segmentMiddle);
+        spinProgress = 0;
+        spinDuration = 3 + Math.random();
+        spinning = true;
+    }
+
+    // Update animation
+    function update(){
+        if(spinning){
+            spinProgress += 1 / (spinDuration * 60);
+            if(spinProgress >= 1){
+                spinProgress = 1;
+                spinning = false;
+                angle = targetAngle % 360;
+
+                const pointerAngle = 270;
+                let normalizedAngle = ((angle % 360) + 360) % 360;
+                let pointerPos = (pointerAngle - normalizedAngle + 360) % 360;
+
+                let cumulative = 0;
+                let resultLabel = "";
+                for(let i = 0; i < segmentSizes.length; i++){
+                    let end = cumulative + segmentSizes[i];
+                    if(pointerPos >= cumulative && pointerPos < end){
+                        resultLabel = wheelSegments[i].label;
+                        break;
+                    }
+                    cumulative = end;
+                }
+
+                resultText.textContent = "You Won: " + resultLabel + "!";
+                createConfetti();
+                spinButton.disabled = false;
+            } else {
+                let eased = easeOutCubic(spinProgress);
+                angle = spinStartAngle + (targetAngle - spinStartAngle) * eased;
+            }
+        }
+    }
+
+    // Animation loop
+    function animate(){
+        drawWheel();
+        update();
+        requestAnimationFrame(animate);
+    }
+
+    spinButton.addEventListener("click", spinWheel);
+    animate();
+</script>
+</body>
+</html>
